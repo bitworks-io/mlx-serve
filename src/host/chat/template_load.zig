@@ -431,12 +431,17 @@ fn markUntrustedContent(arena: std.mem.Allocator, tok: *const Tokenizer, message
 fn markToolArguments(arena: std.mem.Allocator, tok: *const Tokenizer, args: []const u8, marks: Tokenizer.Marks) !?[]const u8 {
     if (std.mem.indexOfScalar(u8, args, '\\') == null) return try tok.markControlTokens(arena, args, marks);
     // `serialize` embeds the arguments as an object exactly when this parses to one; otherwise they stay a string.
-    const parsed = std.json.parseFromSlice(std.json.Value, arena, args, .{}) catch return try tok.markControlTokens(arena, args, marks);
+    const parsed = std.json.parseFromSlice(std.json.Value, arena, args, .{}) catch |err| switch (err) {
+        // The text scan would miss what only the decode shows, while `serialize` may still embed the object.
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return try tok.markControlTokens(arena, args, marks),
+    };
     defer parsed.deinit();
     if (parsed.value != .object) return try tok.markControlTokens(arena, args, marks);
     var out = std.ArrayList(u8).empty;
     var copied: usize = 0;
     var pos: usize = 0;
+    // The parse above proved `args` is JSON, so each quote found outside a string opens one that closes before the end.
     while (std.mem.indexOfScalarPos(u8, args, pos, '"')) |start| {
         var end = start + 1;
         while (args[end] != '"') end += if (args[end] == '\\') 2 else 1;
