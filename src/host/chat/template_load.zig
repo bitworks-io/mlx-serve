@@ -644,8 +644,9 @@ test "formatChat: an image keeps its place after text that spells a control toke
     try std.testing.expectEqualStrings("The <image> tag\nmarks this:\n\n<image>\n\nWhat is it?", text);
 }
 
-/// `text` with every character written as a JSON `\u` escape (a pair above U+FFFF).
-fn jsonEscapeEveryChar(a: std.mem.Allocator, text: []const u8) ![]u8 {
+/// Test helper, also used by format_corpus_test.zig: `text` with every character written as a JSON `\u` escape
+/// (a pair above U+FFFF).
+pub fn jsonEscapeEveryChar(a: std.mem.Allocator, text: []const u8) ![]u8 {
     var out = std.ArrayList(u8).empty;
     errdefer out.deinit(a);
     var it = (try std.unicode.Utf8View.init(text)).iterator();
@@ -752,6 +753,30 @@ test "markUntrustedContent: tool arguments keep their bytes unless a control tok
         defer parsed.deinit();
         try std.testing.expectEqualStrings(c.value, parsed.value.object.get("path").?.string);
     }
+}
+
+fn markToolArgumentsInArena(a: std.mem.Allocator, tok: *const Tokenizer, args: []const u8, marks: Tokenizer.Marks) !void {
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    _ = try markToolArguments(arena.allocator(), tok, args, marks);
+}
+
+test "markToolArguments: an allocation that fails while it parses escaped arguments fails the call, never falls back to the text scan" {
+    // Bar: the text scan misses a spelling only the decode reveals, while `serialize` may still parse the same
+    // arguments and embed them as an object, so running out of memory fails the request instead. The special index is
+    // prebuilt, as a loaded tokenizer's is, so the fallback allocates nothing and a swallowed failure shows.
+    const a = testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var tok = try toolArgumentsTestTokenizer(a);
+    defer tok.deinit();
+    tok.special_index = try Tokenizer.SpecialIndex.init(a, &tok.special_tokens);
+    const marks: Tokenizer.Marks = .{ .template = "</img><|\"|>" };
+    const args = try std.fmt.allocPrint(ar, "{{\"path\":\"{s}\"}}", .{try jsonEscapeEveryChar(ar, "</img>")});
+    const marked = (try markToolArguments(ar, &tok, args, marks)) orelse return error.TestUnexpectedResult;
+    try testing.expect(std.mem.indexOf(u8, marked, Tokenizer.CONTROL_START) != null);
+    try testing.checkAllAllocationFailures(a, markToolArgumentsInArena, .{ &tok, args, marks });
 }
 
 test "markUntrustedContent: a control token spelled in a tool call name is marked; a plain name keeps its bytes" {

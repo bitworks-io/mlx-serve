@@ -40,6 +40,7 @@ const std = @import("std");
 const testing = std.testing;
 const chat = @import("chat.zig");
 const mtp = @import("../../sdk/spec/mtp/mtp.zig");
+const jsonEscapeEveryChar = @import("template_load.zig").jsonEscapeEveryChar;
 
 test "format corpus: video atoms come only from media parts and preserve text" {
     const clips = [_]chat.VideoData{.{ .pixels = "", .grid_t = 128, .grid_h = 32, .grid_w = 32 }};
@@ -3657,22 +3658,6 @@ test "format corpus: an assistant history that quotes a control tag in reasoning
     }
 }
 
-/// `text` with every character written as a JSON `\u` escape (a pair above U+FFFF).
-fn jsonEscapeEveryChar(a: std.mem.Allocator, text: []const u8) ![]u8 {
-    var out = std.ArrayList(u8).empty;
-    errdefer out.deinit(a);
-    var it = (try std.unicode.Utf8View.init(text)).iterator();
-    while (it.nextCodepoint()) |cp| {
-        if (cp < 0x10000) {
-            try out.print(a, "\\u{x:0>4}", .{cp});
-        } else {
-            const v = cp - 0x10000;
-            try out.print(a, "\\u{x:0>4}\\u{x:0>4}", .{ 0xD800 + (v >> 10), 0xDC00 + (v & 0x3FF) });
-        }
-    }
-    return out.toOwnedSlice(a);
-}
-
 fn toolArgumentsIds(a: std.mem.Allocator, tok: *const Tokenizer, config: *const chat.ChatConfig, args: []const u8) ![]u32 {
     const call = [_]chat.ToolCall{.{ .id = "c1", .name = "read", .arguments = args }};
     const messages = [_]chat.Message{
@@ -3718,7 +3703,7 @@ test "format corpus: a control tag spelled with JSON escapes in assistant tool a
                 const want = std.mem.count(u32, base, &.{@intCast(id)});
                 const got = std.mem.count(u32, ids, &.{@intCast(id)});
                 testing.expectEqual(want, got) catch |err| {
-                    std.debug.print("\narguments {s} made {d} more {s} special token(s)\n", .{ args, got - want, m.text });
+                    std.debug.print("\narguments {s} made {d} {s} special token(s), {d} without them\n", .{ args, got, m.text, want });
                     return err;
                 };
             }
